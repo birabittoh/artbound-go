@@ -101,6 +101,7 @@
                             <button class="btn btn-sm btn-outline-secondary" onclick="toggleEntry('{| id |}');">{{ .Emoji.Toggle }}</button>
                             <button class="btn btn-sm btn-outline-secondary" onclick="toggleInvert('{| id |}', this);">{{ .Emoji.Color }}</button>
                             <button class="btn btn-sm btn-outline-secondary" onclick="rotateEntry('{| id |}');">{{ .Emoji.Rotate }}</button>
+                            <button class="btn btn-sm btn-outline-secondary trim-button" onclick="openTrim('{| id |}');" title="Durata e velocità" hidden>{{ .Emoji.Trim }}</button>
                             <button class="btn btn-sm btn-outline-secondary" onclick="saveEntry('{| id |}', this);">{{ .Emoji.Save }}</button>
                             <button class="btn btn-sm btn-outline-secondary" onclick="saveEntryIG('{| id |}', this);">{{ .Emoji.SaveIG }}</button>
                             <button class="btn btn-sm btn-outline-secondary" onclick="moveUpDown('{| id |}', 1);">{{ .Emoji.Next }}</button>
@@ -110,6 +111,53 @@
             </div>
         </div>
     </template>
+    <div id="trim_modal" class="trim-overlay" hidden>
+        <div class="trim-dialog my-card" role="dialog" aria-modal="true" aria-labelledby="trim_title">
+            <h5 id="trim_title">{{ .Emoji.Trim }} Durata e velocità</h5>
+            <canvas id="trim_canvas"></canvas>
+
+            <div class="trim-section">
+                <div class="trim-row"><span>Taglio</span><span id="trim_range_label"></span></div>
+                <div class="trim-timeline">
+                    <div class="trim-track"></div>
+                    <div class="trim-sel" id="trim_sel"></div>
+                    <div class="trim-cut" id="trim_cut" title="Parte tagliata per rispettare la durata massima"></div>
+                    <div class="trim-head" id="trim_head"></div>
+                    <input type="range" id="trim_start" min="0" step="10" aria-label="Inizio">
+                    <input type="range" id="trim_end" min="0" step="10" aria-label="Fine">
+                </div>
+            </div>
+
+            <div class="trim-section">
+                <div class="trim-row"><label for="trim_speed">Velocità</label><span id="trim_speed_label"></span></div>
+                <input type="range" class="trim-range" id="trim_speed" min="-2" max="2" step="0.05" value="0" title="Doppio clic per tornare a 1×">
+            </div>
+
+            <div class="trim-section">
+                <div class="trim-row">
+                    <label><input type="checkbox" id="trim_max_enabled"> Durata massima</label>
+                    <span id="trim_max_label"></span>
+                </div>
+                <input type="range" class="trim-range" id="trim_max" min="0.5" step="0.5">
+                <div class="trim-row trim-mode">
+                    <span>Se è più lunga:</span>
+                    <span>
+                        <label><input type="radio" name="trim_mode" id="trim_mode_cut" value="cut" checked> taglia la fine</label>
+                        <label><input type="radio" name="trim_mode" id="trim_mode_speed" value="speed"> accelera</label>
+                    </span>
+                </div>
+            </div>
+
+            <p id="trim_summary"></p>
+            <div class="trim-buttons">
+                <button class="btn btn-sm btn-outline-secondary" onclick="resetTrim();">Ripristina</button>
+                <span>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="closeTrim(false);">Annulla</button>
+                    <button class="btn btn-sm btn-go" onclick="closeTrim(true);">Applica</button>
+                </span>
+            </div>
+        </div>
+    </div>
     <a id="canvas-download" hidden></a>
     <canvas width="1080" height="1920" id="instagram-canvas" hidden></canvas>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mustache.js/2.3.0/mustache.min.js"></script>

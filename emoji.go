@@ -16,6 +16,7 @@ type EmojiDict struct {
 	Save       string
 	SaveIG     string
 	Toggle     string
+	Trim       string
 }
 
 var defaultEmojis = EmojiDict{
@@ -34,4 +35,5 @@ var defaultEmojis = EmojiDict{
 	"💾",
 	"📷",
 	"♻️",
+	"✂️",
 }

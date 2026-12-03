@@ -40,10 +40,30 @@ const MAX_WIDTH = MAX_HEIGHT = 1000,
 		"video/webm;codecs=vp8,opus",
 		"video/webm",
 	].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)),
-	VIDEO_EXT = VIDEO_MIME && VIDEO_MIME.startsWith("video/mp4") ? "mp4" : "webm";
+	VIDEO_EXT = VIDEO_MIME && VIDEO_MIME.startsWith("video/mp4") ? "mp4" : "webm",
+	SPEED_MIN = 0.25,
+	SPEED_MAX = 4,
+	MIN_CLIP = 100, // ms
+	trim_modal = document.getElementById("trim_modal"),
+	trim_canvas = document.getElementById("trim_canvas"),
+	trim_start = document.getElementById("trim_start"),
+	trim_end = document.getElementById("trim_end"),
+	trim_sel = document.getElementById("trim_sel"),
+	trim_cut = document.getElementById("trim_cut"),
+	trim_head = document.getElementById("trim_head"),
+	trim_range_label = document.getElementById("trim_range_label"),
+	trim_speed = document.getElementById("trim_speed"),
+	trim_speed_label = document.getElementById("trim_speed_label"),
+	trim_max = document.getElementById("trim_max"),
+	trim_max_enabled = document.getElementById("trim_max_enabled"),
+	trim_max_label = document.getElementById("trim_max_label"),
+	trim_mode_cut = document.getElementById("trim_mode_cut"),
+	trim_mode_speed = document.getElementById("trim_mode_speed"),
+	trim_summary = document.getElementById("trim_summary");
 
 let	new_entries = 0,
-	audio_ctx = null;
+	audio_ctx = null,
+	silent_audio = null;
 
 WATERMARK.src = WATERMARK_SRC;
 IG_TEMPLATE.src = IG_TEMPLATE_SRC;
@@ -61,6 +81,39 @@ ig_duration_input.addEventListener("change", () => {
 function getIGMinDuration() {
 	const seconds = parseFloat(ig_duration_input.value);
 	return isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+}
+
+// effective portion of an animation to play, after trimming, speed and max duration (all in ms)
+function getClip(media) {
+	const d = media.duration, t = media.trim || {};
+	const start = Math.min(Math.max(t.start || 0, 0), Math.max(0, d - MIN_CLIP));
+	let end = t.end == null ? d : Math.min(Math.max(t.end, start + MIN_CLIP), d);
+	let speed = t.speed || 1;
+	const full_end = end;
+	if (t.max) {
+		if (t.mode == "speed" && (end - start) / speed > t.max)
+			speed = Math.min(SPEED_MAX, (end - start) / t.max);
+		if ((end - start) / speed > t.max)
+			end = start + t.max * speed;
+	}
+	return { start, end, full_end, speed, length: (end - start) / speed };
+}
+
+// how many times the clip is repeated in a recording
+function getLoops(media, ig) {
+	const clip = getClip(media);
+	let loops = ig ? Math.max(1, Math.ceil(getIGMinDuration() / clip.length)) : 1;
+	if (media.trim && media.trim.max)
+		loops = Math.max(1, Math.min(loops, Math.floor(media.trim.max / clip.length + 1e-6)));
+	return loops;
+}
+
+function formatSeconds(ms) {
+	return (ms / 1000).toFixed(1).replace(".", ",") + " s";
+}
+
+function formatSpeed(speed) {
+	return speed.toFixed(2).replace(".", ",") + "×";
 }
 
 function addCanvasEvents(element) {
@@ -131,18 +184,29 @@ function loadVideo(element) {
 		video.preload = "auto";
 		video.addEventListener("loadeddata", () => {
 			video.play().catch(() => {});
-			resolve({
+			const media = {
 				animated: true,
-				source: video,
 				width: video.videoWidth,
 				height: video.videoHeight,
 				get duration() { return isFinite(video.duration) ? video.duration * 1000 : 10000; },
+				get position() { return video.currentTime * 1000; },
+				get source() {
+					// keep playback inside the trimmed window
+					const clip = getClip(media);
+					if (video.playbackRate != clip.speed) video.playbackRate = clip.speed;
+					const t = video.currentTime * 1000;
+					if (!video.seeking && (t >= clip.end || t < clip.start - 30))
+						video.currentTime = clip.start / 1000;
+					return video;
+				},
+				video,
 				restart: () => new Promise((res) => {
 					video.addEventListener("seeked", res, { once: true });
-					video.currentTime = 0;
+					video.currentTime = getClip(media).start / 1000;
 					video.play().catch(() => {});
 				}),
-			});
+			};
+			resolve(media);
 		}, { once: true });
 		video.addEventListener("error", reject, { once: true });
 		video.src = element.content;
@@ -187,8 +251,11 @@ async function loadGif(element) {
 		height,
 		duration: total,
 		start: performance.now(),
+		position: 0,
 		get source() {
-			const t = (performance.now() - media.start) % total;
+			const clip = getClip(media);
+			const t = clip.start + ((performance.now() - media.start) * clip.speed) % (clip.end - clip.start);
+			media.position = t;
 			return (frames.find(f => t < f.end) || frames[frames.length - 1]).bitmap;
 		},
 		restart: async () => { media.start = performance.now(); },
@@ -226,6 +293,7 @@ function getNewCardHtml(element) {
 		if (element.canvas !== canvas) return; // card was re-rendered in the meantime
 		element.media = media;
 		canvas.setAttribute("data-filename", getSaveFilename(element));
+		updateTrimButton(element);
 		renderEntry(element);
 		addCanvasEvents(element);
 	}).catch((e) => console.error("Could not load", element.content, e));
@@ -388,16 +456,36 @@ async function postData(url = "", data = {}) {
 	return response.json();
 }
 
+function hasAudio(video) {
+	if ("mozHasAudio" in video) return video.mozHasAudio;
+	if ("webkitAudioDecodedByteCount" in video) return video.webkitAudioDecodedByteCount > 0;
+	if (video.audioTracks) return video.audioTracks.length > 0;
+	return true;
+}
+
 function getAudioTracks(media) {
-	if (!(media.source instanceof HTMLVideoElement)) return [];
 	try {
 		if (!audio_ctx) audio_ctx = new AudioContext();
+		// Firefox ignores playbackRate on elements routed into Web Audio, so only do it when there is sound;
+		// otherwise record a silent track, without which Firefox's MediaRecorder stalls
+		if (!media.video || (!media.audio && !hasAudio(media.video))) {
+			if (!silent_audio) {
+				// an actual silent signal: an unconnected destination yields no audio data in Chrome
+				silent_audio = audio_ctx.createMediaStreamDestination();
+				const zero = audio_ctx.createConstantSource();
+				zero.offset.value = 0;
+				zero.connect(silent_audio);
+				zero.start();
+			}
+			audio_ctx.resume();
+			return silent_audio.stream.getAudioTracks().map(t => t.clone());
+		}
 		if (!media.audio) {
 			// route the audio only into the recording, so the preview stays silent
-			const src = audio_ctx.createMediaElementSource(media.source);
+			const src = audio_ctx.createMediaElementSource(media.video);
 			media.audio = audio_ctx.createMediaStreamDestination();
 			src.connect(media.audio);
-			media.source.muted = false;
+			media.video.muted = false;
 		}
 		audio_ctx.resume();
 		return media.audio.stream.getAudioTracks();
@@ -456,9 +544,8 @@ async function recordEntry(entry, ig, button) {
 		const tick = () => { if (!recording) return; draw(); requestAnimationFrame(tick); };
 		recorder.start();
 		tick();
-		// stories don't loop, so repeat short animations (whole loops only)
-		const loops = ig ? Math.max(1, Math.ceil(getIGMinDuration() / media.duration)) : 1;
-		await new Promise(res => setTimeout(res, media.duration * loops));
+		// stories don't loop, so repeat short animations (whole loops only, within the max duration)
+		await new Promise(res => setTimeout(res, getClip(media).length * getLoops(media, ig)));
 		recording = false;
 		recorder.stop();
 		await stopped;
@@ -594,3 +681,130 @@ function toClipBoard(id) {
 	const fanart = getFanart(id);
 	navigator.clipboard.writeText(fanart.canvas.getAttribute("data-filename"));
 }
+
+// --- duration / speed editor for GIFs and videos ---
+
+let trim_entry = null,
+	trim_saved = null;
+
+function updateTrimButton(element) {
+	const button = element.div && element.div.querySelector(".trim-button");
+	if (!button || !element.media) return;
+	button.hidden = !element.media.animated;
+	button.classList.toggle("active", !!element.media.trim);
+	button.title = element.media.trim
+		? `Durata e velocità (${formatSeconds(getClip(element.media).length)})`
+		: "Durata e velocità";
+}
+
+function openTrim(id) {
+	const entry = getFanart(id);
+	if (!entry || !entry.media || !entry.media.animated) return;
+	const media = entry.media, d = media.duration;
+	trim_entry = entry;
+	trim_saved = media.trim ? { ...media.trim } : null;
+	const t = media.trim = { start: 0, end: d, speed: 1, max: null, mode: "cut", ...trim_saved };
+
+	trim_start.max = trim_end.max = d;
+	trim_start.value = t.start;
+	trim_end.value = t.end;
+	trim_speed.value = Math.log2(t.speed);
+	trim_max.max = Math.max(60, Math.ceil(d / 1000));
+	trim_max_enabled.checked = !!t.max;
+	trim_max.value = t.max ? t.max / 1000 : Math.ceil(getClip(media).length / 500) / 2;
+	trim_mode_cut.checked = t.mode != "speed";
+	trim_mode_speed.checked = t.mode == "speed";
+
+	trim_modal.hidden = false;
+	updateTrimUI();
+	media.restart();
+	requestAnimationFrame(trimLoop);
+}
+
+function readTrimInputs() {
+	const t = trim_entry.media.trim;
+	t.start = +trim_start.value;
+	t.end = +trim_end.value;
+	t.speed = 2 ** +trim_speed.value;
+	t.max = trim_max_enabled.checked ? trim_max.value * 1000 : null;
+	t.mode = trim_mode_speed.checked ? "speed" : "cut";
+	updateTrimUI();
+}
+
+function updateTrimUI() {
+	const media = trim_entry.media, t = media.trim, d = media.duration;
+	const clip = getClip(media);
+	const pct = (ms) => (ms / d * 100) + "%";
+
+	trim_sel.style.left = pct(t.start);
+	trim_sel.style.width = pct(clip.end - t.start);
+	trim_cut.hidden = clip.end >= t.end - 1;
+	trim_cut.style.left = pct(clip.end);
+	trim_cut.style.width = pct(t.end - clip.end);
+	// let the start handle be grabbed when both handles sit at the far end
+	trim_start.style.zIndex = t.start > d / 2 ? 4 : 3;
+
+	trim_range_label.innerText = `${formatSeconds(t.start)} → ${formatSeconds(t.end)}`;
+	trim_speed_label.innerText = Math.abs(clip.speed - t.speed) > 0.005
+		? `${formatSpeed(t.speed)} → ${formatSpeed(clip.speed)}`
+		: formatSpeed(t.speed);
+	trim_max_label.innerText = t.max ? formatSeconds(t.max) : "nessuna";
+	trim_max.classList.toggle("trim-off", !t.max);
+
+	let summary = `Durata finale: ${formatSeconds(clip.length)}`;
+	if (Math.abs(clip.speed - 1) > 0.005) summary += ` a ${formatSpeed(clip.speed)}`;
+	if (clip.end < t.end - 1) summary += ` (tagliati ${formatSeconds(t.end - clip.end)})`;
+	const loops = getLoops(media, true);
+	if (loops > 1) summary += ` · nelle storie ${formatSeconds(clip.length * loops)} (${loops} ripetizioni)`;
+	trim_summary.innerText = summary;
+}
+
+function trimLoop() {
+	if (trim_modal.hidden || !trim_entry) return;
+	const media = trim_entry.media;
+	renderEntry(trim_entry, trim_canvas, false);
+	trim_head.style.left = (media.position / media.duration * 100) + "%";
+	requestAnimationFrame(trimLoop);
+}
+
+function resetTrim() {
+	trim_start.value = 0;
+	trim_end.value = trim_end.max;
+	trim_speed.value = 0;
+	trim_max_enabled.checked = false;
+	trim_mode_cut.checked = true;
+	readTrimInputs();
+}
+
+function closeTrim(apply) {
+	if (!trim_entry) return;
+	const media = trim_entry.media, t = media.trim;
+	if (!apply) media.trim = trim_saved;
+	else if (t.start <= 0 && t.end >= media.duration && Math.abs(t.speed - 1) < 0.005 && !t.max)
+		media.trim = null; // untouched: back to the plain animation
+	trim_modal.hidden = true;
+	updateTrimButton(trim_entry);
+	media.restart();
+	trim_entry = null;
+}
+
+trim_start.addEventListener("input", () => {
+	if (+trim_start.value > +trim_end.value - MIN_CLIP) trim_start.value = +trim_end.value - MIN_CLIP;
+	readTrimInputs();
+	trim_entry.media.restart(); // show the new starting point
+});
+trim_end.addEventListener("input", () => {
+	if (+trim_end.value < +trim_start.value + MIN_CLIP) trim_end.value = +trim_start.value + MIN_CLIP;
+	readTrimInputs();
+});
+trim_speed.addEventListener("input", readTrimInputs);
+trim_speed.addEventListener("dblclick", () => { trim_speed.value = 0; readTrimInputs(); });
+trim_max.addEventListener("input", () => { trim_max_enabled.checked = true; readTrimInputs(); });
+for (const input of [trim_max_enabled, trim_mode_cut, trim_mode_speed])
+	input.addEventListener("change", readTrimInputs);
+trim_modal.addEventListener("mousedown", (e) => { if (e.target === trim_modal) closeTrim(false); });
+document.addEventListener("keydown", (e) => {
+	if (trim_modal.hidden) return;
+	if (e.key === "Escape") closeTrim(false);
+	if (e.key === "Enter") closeTrim(true);
+});
