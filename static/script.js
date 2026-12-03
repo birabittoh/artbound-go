@@ -23,6 +23,7 @@ const MAX_WIDTH = MAX_HEIGHT = 1000,
 	selectnone_button = document.getElementById("selectnone_button"),
 	controls_div = document.getElementById("controls"),
 	opacity_range = document.getElementById("opacity_range"),
+	ig_duration_input = document.getElementById("ig_duration_input"),
 	content_div = document.getElementById("content"),
 	canvas_link = document.getElementById("canvas-download"),
 	canvas_ig = document.getElementById("instagram-canvas"),
@@ -31,7 +32,6 @@ const MAX_WIDTH = MAX_HEIGHT = 1000,
 	GIF_EXTENSIONS = new Set(["gif"]),
 	VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]),
 	VIDEO_FPS = 30,
-	IG_MIN_DURATION = 15000, // short animations are looped up to this length in stories
 	VIDEO_MIME = [
 		"video/mp4;codecs=avc1.640028,mp4a.40.2",
 		"video/mp4;codecs=avc1,mp4a",
@@ -48,6 +48,20 @@ let	new_entries = 0,
 WATERMARK.src = WATERMARK_SRC;
 IG_TEMPLATE.src = IG_TEMPLATE_SRC;
 month_input.addEventListener("keyup", (e) => { if (e.key === "Enter") getArtworks(); });
+
+// minimum length (seconds) of story videos; remembered per browser
+try {
+	const saved = localStorage.getItem("ig_min_duration");
+	if (saved !== null) ig_duration_input.value = saved;
+} catch (e) {}
+ig_duration_input.addEventListener("change", () => {
+	try { localStorage.setItem("ig_min_duration", ig_duration_input.value); } catch (e) {}
+});
+
+function getIGMinDuration() {
+	const seconds = parseFloat(ig_duration_input.value);
+	return isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+}
 
 function addCanvasEvents(element) {
 	const c = element.canvas;
@@ -443,7 +457,7 @@ async function recordEntry(entry, ig, button) {
 		recorder.start();
 		tick();
 		// stories don't loop, so repeat short animations (whole loops only)
-		const loops = ig ? Math.max(1, Math.ceil(IG_MIN_DURATION / media.duration)) : 1;
+		const loops = ig ? Math.max(1, Math.ceil(getIGMinDuration() / media.duration)) : 1;
 		await new Promise(res => setTimeout(res, media.duration * loops));
 		recording = false;
 		recorder.stop();

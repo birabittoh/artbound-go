@@ -64,6 +64,10 @@
                     <label for="opacity_range" class="form-label" id="opacity_label"></label>
                     <a href="#" class="btn btn-secondary my-2" onclick="saveAll();" id="saveall_button">{{ .Emoji.Save }}</a>
                     <a href="#" class="btn btn-secondary my-2" onclick="saveAllIG();" id="saveallig_button">{{ .Emoji.SaveIG }}</a>
+                    <div>
+                        <label for="ig_duration_input" style="margin-right: 10px;" title="Le animazioni più brevi vengono ripetute nelle storie fino a raggiungere questa durata.">Durata minima storie (s): </label>
+                        <input id="ig_duration_input" type="number" min="0" step="1" value="15" style="width: 5em;">
+                    </div>
                 </div>
             </div>
         </section>

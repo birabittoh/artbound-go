@@ -94,7 +94,7 @@ a:hover {
   accent-color: var(--accent);
 }
 
-#month_input {
+#month_input, #ig_duration_input {
   background-color: var(--background0);
   color: var(--text);
   color-scheme: dark;

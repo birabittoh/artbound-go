@@ -53,7 +53,7 @@
                         <li>Usa i tasti {{ .Save }} o {{ .SaveIG }} per salvare i risultati su file.
                         </li>
                         <li>GIF e video vengono salvati come video ({{ .Save }} mostra ⏳ durante il salvataggio):
-                            la registrazione dura quanto l'animazione (nelle storie viene ripetuta fino ad almeno 15 secondi), quindi tieni la scheda aperta finché non finisce.
+                            la registrazione dura quanto l'animazione (nelle storie viene ripetuta fino alla durata minima impostata, 15 secondi di default), quindi tieni la scheda aperta finché non finisce.
                         </li>
                     </ol>
                     <p>Data e ora sotto il titolo rappresentano l'ultimo aggiornamento del database delle fanart; per
@@ -90,6 +90,7 @@
                         <li>{{ .SelectAll }}: abilita tutte le fanart;</li>
                         <li>{{ .SelectNone }}: disabilita tutte le fanart;</li>
                         <li>Slider: cambia l'opacità dei prossimi watermark;</li>
+                        <li>Durata minima storie: le GIF e i video più brevi vengono ripetuti nelle storie fino a raggiungere questa durata (0 per non ripeterli);</li>
                         <li>{{ .Save }}: salva tutte le fanart nel formato base;</li>
                         <li>{{ .SaveIG }}: salva tutte le fanart nel formato storia.</li>
                     </ul>
